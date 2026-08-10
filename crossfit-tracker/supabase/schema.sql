@@ -4,6 +4,7 @@ create table workouts (
   date date not null unique,
   raw_text text not null,
   image_url text,
+  wod_meta jsonb,
   created_at timestamptz not null default now()
 );
 
