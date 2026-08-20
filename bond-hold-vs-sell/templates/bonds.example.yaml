@@ -1,0 +1,12 @@
+# Placeholder version of ~/investments-data/bonds.yaml — real data is
+# never committed to this repo. Copy the shape below, fill in your own
+# holding(s).
+#
+# Only personal holding data is stored here — coupon rate, frequency,
+# and maturity date are fetched fresh from Borsa Italiana on every run.
+
+btp_2030:
+  isin: IT0005425233
+  quantity: 10
+  purchase_price_eur: 985.0 # clean price paid per bond, EUR (cost basis)
+  redemption_value_pct: 100 # % of face value repaid at maturity
