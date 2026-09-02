@@ -33,10 +33,17 @@ type Props = {
 
 const LOGGABLE = new Set(['strength', 'for_time', 'amrap', 'emom'])
 
-// A single-movement AMRAP with no fixed rounds (e.g. "Max Power Cleans in 5 min")
-// is scored purely by total reps, not by rounds+extra like a multi-movement circuit.
+// A single-movement AMRAP with no fixed rounds (e.g. "Max Power Cleans in 5 min",
+// "Max Calories Assault Bike in 20 min") is scored purely by a total (reps or
+// calories), not by rounds+extra like a multi-movement circuit.
+function singleMaxEffortMovement(sec: WodSection) {
+  if (sec.movements.length !== 1 || (sec.rounds && sec.rounds > 1)) return undefined
+  const m = sec.movements[0]
+  return m.max_reps || m.max_calories ? m : undefined
+}
+
 function isMaxRepsOnly(sec: WodSection): boolean {
-  return sec.movements.length === 1 && !!sec.movements[0].max_reps && !(sec.rounds && sec.rounds > 1)
+  return !!singleMaxEffortMovement(sec)
 }
 
 const PREDICTION_RATINGS: { value: PredictionRating; label: string }[] = [
@@ -158,9 +165,10 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
           }
         }
         if (isMaxRepsOnly(sec)) {
+          const field = singleMaxEffortMovement(sec)?.max_calories ? 'total_calories' : 'total_reps'
           return {
             type: 'amrap', label: sec.label,
-            total_reps: parseInt(state.maxReps) || 0,
+            [field]: parseInt(state.maxReps) || 0,
             rx: state.rx, notes: state.notes,
           }
         }
@@ -284,7 +292,8 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
                 durationMin={sec.duration_min}
                 fixedRounds={sec.rounds}
                 singleMaxReps={isMaxRepsOnly(sec)}
-                maxRepsLabel={sec.movements.find(m => m.max_reps)?.name}
+                maxRepsLabel={singleMaxEffortMovement(sec)?.name}
+                maxUnit={singleMaxEffortMovement(sec)?.max_calories ? 'calories' : 'reps'}
                 rounds={state.rounds}
                 extraReps={state.extraReps}
                 maxReps={state.maxReps}
@@ -486,12 +495,13 @@ function ForTimeSection({
 }
 
 function AmrapSection({
-  durationMin, fixedRounds, singleMaxReps, maxRepsLabel, rounds, extraReps, maxReps, roundReps, onChange, onChangeRoundReps,
+  durationMin, fixedRounds, singleMaxReps, maxRepsLabel, maxUnit, rounds, extraReps, maxReps, roundReps, onChange, onChangeRoundReps,
 }: {
   durationMin?: number
   fixedRounds?: number
   singleMaxReps?: boolean
   maxRepsLabel?: string
+  maxUnit?: 'reps' | 'calories'
   rounds: string
   extraReps: string
   maxReps: string
@@ -525,17 +535,19 @@ function AmrapSection({
     )
   }
 
-  // Single-movement max-reps test (e.g. "Max Power Cleans in 5 min") — one plain reps input.
+  // Single-movement max-effort test (e.g. "Max Power Cleans in 5 min",
+  // "Max Calories Assault Bike in 20 min") — one plain reps or calories input.
   if (singleMaxReps) {
+    const label = maxUnit === 'calories' ? 'Max calorie' : 'Max reps'
     return (
       <div className="space-y-2">
         <p className="text-sm text-gray-400">
-          {durationMin ? `Max reps in ${durationMin} min` : 'Max reps'}
+          {durationMin ? `${label} in ${durationMin} min` : label}
           {maxRepsLabel ? ` — ${maxRepsLabel}` : ''}
         </p>
         <input type="number" inputMode="numeric" value={maxReps}
           onChange={e => onChange('maxReps', e.target.value)}
-          placeholder="reps" min={0}
+          placeholder={maxUnit === 'calories' ? 'cal' : 'reps'} min={0}
           className="w-24 bg-gray-700 text-lg text-white placeholder-gray-500 px-3 py-2.5 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500 text-center"
         />
       </div>

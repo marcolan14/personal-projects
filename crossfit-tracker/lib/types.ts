@@ -8,6 +8,7 @@ export type Movement = {
   distance_m?: number
   calories?: number
   max_reps?: boolean
+  max_calories?: boolean
 }
 
 export type WodSection = {
