@@ -42,8 +42,9 @@ export default function WodSection({ workout, profile, existingResult, existingR
   const [resultSaved, setResultSaved] = useState(existingResult)
   const [resultComment, setResultComment] = useState<string | null>(existingResultComment)
   const [savedBenchmark, setSavedBenchmark] = useState<{ name: string; value: string; unit: string | null } | null>(null)
-  const [uploading, setUploading] = useState(false)
+  const [uploading, setUploading] = useState<'images' | 'text' | null>(null)
   const [progress, setProgress] = useState('')
+  const [manualText, setManualText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [recommendation, setRecommendation] = useState<WodRecommendationType | null>(initialRecommendation)
 
@@ -72,11 +73,36 @@ export default function WodSection({ workout, profile, existingResult, existingR
     }
   }
 
+  async function extractWod(payload: { images: { imageBase64: string; mediaType: 'image/jpeg' }[] } | { text: string }) {
+    const res = await fetch('/api/extract-wod', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, date }),
+    })
+
+    if (!res.ok) {
+      let message = `Errore ${res.status}`
+      try {
+        const data = await res.json()
+        if (data.error) message = data.error
+      } catch {}
+      throw new Error(message)
+    }
+
+    const data = await res.json()
+    setWod({ id: data.workoutId, rawText: data.rawText, wodMeta: data.wodMeta })
+    setReplacing(false)
+    setResultSaved(false)
+    setResultComment(null)
+    setRecommendation(null)
+    setManualText('')
+  }
+
   async function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? [])
     if (!files.length) return
 
-    setUploading(true)
+    setUploading('images')
     setError(null)
     setProgress(files.length > 1 ? `Conversione ${files.length} immagini…` : 'Conversione immagine…')
 
@@ -89,32 +115,27 @@ export default function WodSection({ workout, profile, existingResult, existingR
       )
 
       setProgress(files.length > 1 ? `Analisi di ${files.length} screenshot…` : 'Analisi screenshot…')
-
-      const res = await fetch('/api/extract-wod', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ images, date }),
-      })
-
-      if (!res.ok) {
-        let message = `Errore ${res.status}`
-        try {
-          const data = await res.json()
-          if (data.error) message = data.error
-        } catch {}
-        throw new Error(message)
-      }
-
-      const data = await res.json()
-      setWod({ id: data.workoutId, rawText: data.rawText, wodMeta: data.wodMeta })
-      setReplacing(false)
-      setResultSaved(false)
-      setResultComment(null)
-      setRecommendation(null)
+      await extractWod({ images })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Errore sconosciuto')
     } finally {
-      setUploading(false)
+      setUploading(null)
+      setProgress('')
+      e.target.value = ''
+    }
+  }
+
+  async function handleSubmitText() {
+    if (!manualText.trim()) return
+    setUploading('text')
+    setError(null)
+    setProgress('Analisi testo…')
+    try {
+      await extractWod({ text: manualText })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Errore sconosciuto')
+    } finally {
+      setUploading(null)
       setProgress('')
     }
   }
@@ -242,22 +263,42 @@ export default function WodSection({ workout, profile, existingResult, existingR
           {replacing ? 'Carica nuovi screenshot' : 'Nessun WOD per questo giorno'}
         </p>
         <p className="text-sm text-gray-500 mt-1">
-          Carica uno o più screenshot della pagina WOD
+          Carica uno o più screenshot della pagina WOD oppure scrivilo qui sotto
         </p>
       </div>
       {error && <p className="text-red-400 text-xs">{error}</p>}
       <div className="flex flex-col items-center gap-2 w-full">
         <label className="cursor-pointer bg-orange-500 hover:bg-orange-400 transition-colors text-white text-sm font-semibold px-5 py-2.5 rounded-lg">
-          {uploading ? progress : 'Carica screenshot'}
+          {uploading === 'images' ? progress : 'Carica screenshot'}
           <input
             type="file"
             accept="image/*"
             multiple
             className="hidden"
-            disabled={uploading}
+            disabled={!!uploading}
             onChange={handleFiles}
           />
         </label>
+        <div className="flex items-center gap-3 w-full text-xs text-gray-600">
+          <div className="flex-1 h-px bg-gray-800" />
+          oppure
+          <div className="flex-1 h-px bg-gray-800" />
+        </div>
+        <textarea
+          value={manualText}
+          onChange={e => setManualText(e.target.value)}
+          disabled={!!uploading}
+          rows={6}
+          placeholder={'Es.\nFor time:\n21-15-9\nThrusters 43 kg\nPull-ups'}
+          className="w-full bg-gray-950 rounded-lg p-3 text-sm text-gray-200 text-left font-sans leading-relaxed resize-y placeholder:text-gray-600 focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:opacity-50"
+        />
+        <button
+          onClick={handleSubmitText}
+          disabled={!!uploading || !manualText.trim()}
+          className="w-full py-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-white font-semibold text-sm transition-colors"
+        >
+          {uploading === 'text' ? progress : 'Salva WOD'}
+        </button>
         {replacing && !uploading && (
           <button
             onClick={() => { setReplacing(false); setError(null) }}

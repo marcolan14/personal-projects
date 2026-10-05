@@ -23,16 +23,23 @@ const EXTRACT_TOOL: Anthropic.Tool = {
   },
 }
 
-const PROMPT = `Analizza queste immagini del WOD CrossFit e registra il testo e la struttura chiamando il tool "submit_wod". Converti sempre i pesi in kg. Includi solo i campi presenti nel WOD. Se il WOD ha più parti usa più elementi in sections.`
+const INSTRUCTIONS = `Converti sempre i pesi in kg. Includi solo i campi presenti nel WOD. Se il WOD ha più parti usa più elementi in sections.`
+
+const IMAGE_PROMPT = `Analizza queste immagini del WOD CrossFit e registra il testo e la struttura chiamando il tool "submit_wod". ${INSTRUCTIONS}`
+
+const TEXT_PROMPT = (text: string) => `Analizza questo WOD CrossFit scritto dall'utente e registra il testo e la struttura chiamando il tool "submit_wod". Mantieni il contenuto fedele all'originale, limitandoti a formattarlo in modo leggibile. ${INSTRUCTIONS}
+
+${text}`
 
 const isoDateRe = /^\d{4}-\d{2}-\d{2}$/
 
 export async function POST(request: NextRequest) {
   try {
-    const { images, date }: { images: ImageInput[]; date?: string } = await request.json()
+    const { images, text, date }: { images?: ImageInput[]; text?: string; date?: string } = await request.json()
+    const trimmedText = text?.trim()
 
-    if (!images?.length) {
-      return Response.json({ error: 'Nessuna immagine ricevuta' }, { status: 400 })
+    if (!images?.length && !trimmedText) {
+      return Response.json({ error: 'Nessuna immagine o testo ricevuto' }, { status: 400 })
     }
 
     const supabase = await createSupabaseServerClient()
@@ -44,17 +51,22 @@ export async function POST(request: NextRequest) {
 
     const client = new Anthropic()
 
-    const imageBlocks: Anthropic.ImageBlockParam[] = images.map(({ imageBase64, mediaType }) => ({
-      type: 'image',
-      source: { type: 'base64', media_type: mediaType, data: imageBase64 },
-    }))
+    const content: Anthropic.ContentBlockParam[] = images?.length
+      ? [
+          ...images.map(({ imageBase64, mediaType }): Anthropic.ImageBlockParam => ({
+            type: 'image',
+            source: { type: 'base64', media_type: mediaType, data: imageBase64 },
+          })),
+          { type: 'text', text: IMAGE_PROMPT },
+        ]
+      : [{ type: 'text', text: TEXT_PROMPT(trimmedText!) }]
 
     const message = await client.messages.create({
       model: 'claude-haiku-4-5',
       max_tokens: 2048,
       tools: [EXTRACT_TOOL],
       tool_choice: { type: 'tool', name: EXTRACT_TOOL.name },
-      messages: [{ role: 'user', content: [...imageBlocks, { type: 'text', text: PROMPT }] }],
+      messages: [{ role: 'user', content }],
     })
 
     const toolUse = message.content.find(block => block.type === 'tool_use')
