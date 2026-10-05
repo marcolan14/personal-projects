@@ -27,6 +27,10 @@ type SectionState = {
 
 type Benchmark = { name: string; value: string; unit: string | null }
 
+// What a multi-part WOD is logged as: one part only (also used when the parts are
+// difficulty levels), every part separately, or a single combined score.
+type Selection = { kind: 'part'; idx: number } | { kind: 'all' } | { kind: 'total' }
+
 type Props = {
   workoutId: string
   meta: WodMeta
@@ -92,29 +96,35 @@ const PREDICTION_RATINGS: { value: PredictionRating; label: string }[] = [
 export default function ResultForm({ workoutId, meta, profile, hasRecommendation, onSaved, onCancel }: Props) {
   const workoutSections = meta.sections.filter(s => LOGGABLE.has(s.type))
 
-  // If all sections share the same type, treat them as difficulty levels
-  const isMultiLevel =
+  // Sections sharing the same type may be difficulty levels (pick one) or parts
+  // of the same WOD (log all, or only the combined total) — so ask.
+  const sameType =
     workoutSections.length > 1 &&
     workoutSections.every(s => s.type === workoutSections[0].type)
+  const canTotal = workoutSections.length > 1 && workoutSections.every(s => s.type !== 'strength')
+  const showPicker = sameType || canTotal
 
-  const [selectedLevel, setSelectedLevel] = useState<number | null>(isMultiLevel ? null : undefined as unknown as null)
-  const [sections] = useState<SectionState[]>(() =>
-    workoutSections.map(s => initSection(s, profile))
+  // The combined-score section lives right after the real ones.
+  const totalIdx = workoutSections.length
+  const allSections = canTotal ? [...workoutSections, totalSection(workoutSections)] : workoutSections
+
+  const [selection, setSelection] = useState<Selection | null>(showPicker ? null : { kind: 'all' })
+  const [sectionState, setSectionState] = useState<SectionState[]>(() =>
+    allSections.map((s, i) => {
+      const state = initSection(s, profile)
+      return i === totalIdx ? { ...state, times: [''], roundReps: [] } : state
+    })
   )
-  const [sectionState, setSectionState] = useState<SectionState[]>(sections)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [predictionRating, setPredictionRating] = useState<PredictionRating | null>(null)
   const [predictionFeedback, setPredictionFeedback] = useState('')
 
-  // sections to actually render in the form
-  const activeSections = isMultiLevel
-    ? selectedLevel !== null ? [workoutSections[selectedLevel]] : []
-    : workoutSections
-
-  const activeStates = isMultiLevel
-    ? selectedLevel !== null ? [sectionState[selectedLevel]] : []
-    : sectionState
+  // indices (into allSections/sectionState) of the sections to render and save
+  const activeIdx =
+    selection?.kind === 'part' ? [selection.idx]
+    : selection?.kind === 'total' ? [totalIdx]
+    : workoutSections.map((_, i) => i)
 
   function updateSection(realIdx: number, update: Partial<SectionState>) {
     setSectionState(prev => prev.map((s, i) => i === realIdx ? { ...s, ...update } : s))
@@ -158,12 +168,14 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
     setSubmitting(true)
     setError(null)
 
-    const sectionsToSave = isMultiLevel && selectedLevel !== null
-      ? [{ sec: workoutSections[selectedLevel], state: sectionState[selectedLevel] }]
-      : workoutSections.map((sec, i) => ({ sec, state: sectionState[i] }))
+    const sectionsToSave = activeIdx.map(i => ({ sec: allSections[i], state: sectionState[i] }))
+    const isTotal = selection?.kind === 'total'
 
     const serialized = sectionsToSave.map(({ sec, state }) => {
-      const common = { rx: state.rx, notes: state.notes }
+      const common = {
+        ...(isTotal ? { scope: 'total', parts: workoutSections.map((s, i) => s.label ?? `Parte ${i + 1}`) } : {}),
+        rx: state.rx, notes: state.notes,
+      }
       if (state.mode === 'strength') {
         return {
           type: 'strength', label: sec.label,
@@ -254,18 +266,25 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
     }
   }
 
-  // --- Level picker ---
-  if (isMultiLevel && selectedLevel === null) {
+  // --- Part / level picker ---
+  if (selection === null) {
+    const btn = 'w-full py-3 px-4 rounded-xl text-sm font-semibold text-left transition-colors bg-gray-800 hover:bg-gray-700 text-gray-200'
     return (
       <div className="space-y-3">
-        <p className="text-sm text-gray-400">Seleziona il livello del WOD</p>
-        {workoutSections.map((sec, i) => (
-          <button
-            key={i}
-            onClick={() => setSelectedLevel(i)}
-            className="w-full py-3 px-4 rounded-xl text-sm font-semibold text-left transition-colors bg-gray-800 hover:bg-gray-700 text-gray-200"
-          >
-            {sec.label ?? `Livello ${i + 1}`}
+        <p className="text-sm text-gray-400">Cosa vuoi registrare?</p>
+        {canTotal && (
+          <button onClick={() => setSelection({ kind: 'total' })} className={btn}>
+            Risultato totale
+            <span className="block text-xs font-normal text-gray-500">Un unico punteggio per tutte le parti</span>
+          </button>
+        )}
+        <button onClick={() => setSelection({ kind: 'all' })} className={btn}>
+          Ogni parte separatamente
+        </button>
+        {sameType && workoutSections.map((sec, i) => (
+          <button key={i} onClick={() => setSelection({ kind: 'part', idx: i })} className={btn}>
+            Solo {sec.label ?? `Parte ${i + 1}`}
+            <span className="block text-xs font-normal text-gray-500">Es. se le parti sono livelli alternativi</span>
           </button>
         ))}
         <button
@@ -281,28 +300,23 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
   // --- Form ---
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      {isMultiLevel && selectedLevel !== null && (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedLevel(null)}
-            className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
-          >
-            ← Cambia livello
-          </button>
-          <span className="text-sm font-medium text-orange-400">
-            {workoutSections[selectedLevel].label}
-          </span>
-        </div>
+      {showPicker && (
+        <button
+          type="button"
+          onClick={() => setSelection(null)}
+          className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
+        >
+          ← Cambia cosa registrare
+        </button>
       )}
 
-      {activeSections.map((sec, displayIdx) => {
-        const realIdx = isMultiLevel ? selectedLevel! : displayIdx
-        const state = activeStates[displayIdx]
+      {activeIdx.map(realIdx => {
+        const sec = allSections[realIdx]
+        const state = sectionState[realIdx]
 
         return (
           <div key={realIdx} className="bg-gray-800 rounded-xl p-4 space-y-4">
-            {!isMultiLevel && sec.label && (
+            {sec.label && (
               <p className="text-xs font-semibold uppercase tracking-widest text-orange-400">
                 {sec.label}
               </p>
@@ -705,6 +719,25 @@ function EmomSection({
 }
 
 // --- Helpers ---
+
+// A synthetic section standing for the whole multi-part WOD, scored once.
+function totalSection(sections: WodSection[]): WodSection {
+  const seen = new Set<string>()
+  const movements = sections.flatMap(s => s.movements).filter(m => {
+    const key = m.name.toLowerCase().trim()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  const durations = sections.map(s => s.duration_min)
+  return {
+    label: `Totale (${sections.map((s, i) => s.label ?? `Parte ${i + 1}`).join(' + ')})`,
+    type: sections[0].type,
+    score: sections[0].score,
+    ...(durations.every(d => d) ? { duration_min: durations.reduce((a, b) => a! + b!, 0) } : {}),
+    movements,
+  }
+}
 
 function initSection(section: WodSection, profile: FitnessEntry[]): SectionState {
   const numSets = Math.max(...section.movements.map(m => m.sets ?? 1), 1)

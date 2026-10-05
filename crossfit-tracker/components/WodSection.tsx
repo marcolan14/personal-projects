@@ -212,6 +212,14 @@ export default function WodSection({ workout, profile, existingResult, existingR
                 {savedBenchmark.unit && savedBenchmark.unit !== 'mm:ss' ? ` ${savedBenchmark.unit}` : ''}
               </p>
             )}
+            {wod.id && hasWorkoutSections(wod.wodMeta) && (
+              <button
+                onClick={() => setLogging(true)}
+                className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
+              >
+                Registra di nuovo (sostituisce il risultato salvato)
+              </button>
+            )}
           </div>
         ) : wod.id && hasWorkoutSections(wod.wodMeta) ? (
           <button

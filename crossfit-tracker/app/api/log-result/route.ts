@@ -110,7 +110,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const { error } = await supabase.from('results').insert({
+    const { data: inserted, error } = await supabase.from('results').insert({
       user_id: user.id,
       workout_id,
       result: JSON.stringify(result),
@@ -119,11 +119,19 @@ export async function POST(request: NextRequest) {
       comment,
       prediction_rating: PREDICTION_RATINGS.has(prediction_rating) ? prediction_rating : null,
       prediction_feedback: prediction_feedback ?? null,
-    })
+    }).select('id').single()
 
     if (error) {
       return Response.json({ error: error.message }, { status: 500 })
     }
+
+    // Logging again replaces the previous result for this WOD (e.g. a partial one).
+    const { error: cleanupError } = await supabase.from('results')
+      .delete()
+      .eq('user_id', user.id)
+      .eq('workout_id', workout_id)
+      .neq('id', inserted.id)
+    if (cleanupError) console.error('[log-result] previous results cleanup failed:', cleanupError)
 
     let benchmark: { name: string; value: string; unit: string | null } | null = null
     const detected = extractBenchmark(result, wodMeta)
