@@ -156,6 +156,16 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
     }))
   }
 
+  function resizeTimes(si: number, count: number) {
+    setSectionState(prev => prev.map((s, i) => {
+      if (i !== si) return s
+      const times = count > s.times.length
+        ? [...s.times, ...Array(count - s.times.length).fill('')]
+        : s.times.slice(0, count)
+      return { ...s, times }
+    }))
+  }
+
   function updateRoundReps(si: number, ri: number, value: string) {
     setSectionState(prev => prev.map((s, i) => {
       if (i !== si) return s
@@ -208,7 +218,11 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
         return {
           type: state.type, label: sec.label,
           ...(multiSet
-            ? { sets: state.times.map((t, i) => ({ set: i + 1, time: t })) }
+            ? {
+                sets: state.times.map((t, i) => ({ set: i + 1, time: t })),
+                total_time: sumTimes(state.times),
+                ...(sec.duration_min ? { time_cap_min_per_set: sec.duration_min } : {}),
+              }
             : { time: state.times[0] ?? '' }),
           ...withWeights,
         }
@@ -349,7 +363,10 @@ export default function ResultForm({ workoutId, meta, profile, hasRecommendation
             {state.mode === 'time' && (
               <ForTimeSection
                 times={state.times}
+                capMin={sec.duration_min}
+                canResize={realIdx !== totalIdx}
                 onUpdateTime={(ti, val) => updateTime(realIdx, ti, val)}
+                onResize={count => resizeTimes(realIdx, count)}
               />
             )}
 
@@ -569,17 +586,34 @@ function MovementWeights({
   )
 }
 
+// One time, or one per set/time window (e.g. "3 x 5' for time"). The count can be
+// adjusted in case the WOD's rounds weren't extracted.
 function ForTimeSection({
-  times, onUpdateTime,
+  times, capMin, canResize, onUpdateTime, onResize,
 }: {
   times: string[]
+  capMin?: number
+  canResize: boolean
   onUpdateTime: (ti: number, val: string) => void
+  onResize: (count: number) => void
 }) {
+  const resizeBtn = 'w-7 h-7 rounded-md bg-gray-700 text-gray-300 hover:bg-gray-600 disabled:opacity-40 text-sm'
   return (
     <div className="space-y-2">
-      <p className="text-sm text-gray-400">
-        {times.length > 1 ? 'Tempo per ogni set' : 'Tempo'}
-      </p>
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-gray-400">
+          {times.length > 1 ? 'Tempo per ogni set' : 'Tempo'}
+          {capMin ? ` (cap ${capMin} min${times.length > 1 ? ' ciascuno' : ''})` : ''}
+        </p>
+        {canResize && (
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-gray-500">Set</span>
+            <button type="button" onClick={() => onResize(times.length - 1)} disabled={times.length <= 1} className={resizeBtn}>−</button>
+            <span className="text-sm text-gray-300 w-4 text-center">{times.length}</span>
+            <button type="button" onClick={() => onResize(times.length + 1)} className={resizeBtn}>+</button>
+          </div>
+        )}
+      </div>
       {times.length === 1 ? (
         <TimeInput
           value={times[0] ?? ''}
@@ -599,6 +633,9 @@ function ForTimeSection({
             </div>
           ))}
         </div>
+      )}
+      {times.length > 1 && (
+        <p className="text-xs text-gray-500">Totale: {sumTimes(times)}</p>
       )}
     </div>
   )
@@ -720,6 +757,15 @@ function EmomSection({
 
 // --- Helpers ---
 
+// Sums "mm:ss" strings into a "mm:ss" total, ignoring blank/invalid entries.
+function sumTimes(times: string[]): string {
+  const total = times.reduce((acc, t) => {
+    const [m, s] = t.split(':').map(v => parseInt(v) || 0)
+    return acc + m * 60 + (s ?? 0)
+  }, 0)
+  return `${Math.floor(total / 60).toString().padStart(2, '0')}:${(total % 60).toString().padStart(2, '0')}`
+}
+
 // A synthetic section standing for the whole multi-part WOD, scored once.
 function totalSection(sections: WodSection[]): WodSection {
   const seen = new Set<string>()
@@ -746,7 +792,12 @@ function initSection(section: WodSection, profile: FitnessEntry[]): SectionState
     mode: defaultScoreMode(section),
     movementSets: [],
     // Always initialized, so switching the score mode to 'time' has inputs ready.
-    times: Array(section.type === 'for_time' ? numSets : 1).fill(''),
+    // Section-level rounds (e.g. "3 x 5' for time") get one time per round.
+    times: Array(
+      section.rounds && section.rounds > 1 ? section.rounds
+      : section.type === 'for_time' ? numSets
+      : 1
+    ).fill(''),
     movementWeights: section.movements.map(m => m.weight_rx_kg?.toString() ?? ''),
     rounds: '',
     extraReps: '',
