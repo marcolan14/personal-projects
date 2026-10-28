@@ -315,7 +315,7 @@ export default function WodSection({ workout, profile, existingResult, existingR
 const WORKOUT_TYPES = new Set(['strength', 'for_time', 'amrap', 'emom'])
 
 function hasWorkoutSections(meta: WodMeta | null): boolean {
-  return meta?.sections.some(s => WORKOUT_TYPES.has(s.type)) ?? false
+  return Array.isArray(meta?.sections) && meta.sections.some(s => WORKOUT_TYPES.has(s.type))
 }
 
 const MAX_PX = 1600

@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { WodMeta } from '@/lib/types'
-import { WOD_SECTIONS_SCHEMA } from '@/lib/wod-schema'
+import { WOD_SECTIONS_SCHEMA, normalizeSections } from '@/lib/wod-schema'
 import { todayISO } from '@/lib/dates'
 import { NextRequest } from 'next/server'
 
@@ -70,15 +70,16 @@ export async function POST(request: NextRequest) {
     })
 
     const toolUse = message.content.find(block => block.type === 'tool_use')
-    const input = toolUse?.input as { raw_text?: string; sections?: WodMeta['sections'] } | undefined
+    const input = toolUse?.input as { raw_text?: string; sections?: unknown } | undefined
+    const sections = normalizeSections(input?.sections)
 
-    if (!input?.raw_text || !input?.sections) {
+    if (!input?.raw_text || !sections) {
       console.error('[extract-wod] unexpected response:', message.content)
       return Response.json({ error: 'Errore nel parsing della risposta AI' }, { status: 500 })
     }
 
     const rawText = input.raw_text
-    const wodMeta: WodMeta = { sections: input.sections }
+    const wodMeta: WodMeta = { sections }
 
     const today = todayISO()
     const targetDate = date && isoDateRe.test(date) && date <= today ? date : today

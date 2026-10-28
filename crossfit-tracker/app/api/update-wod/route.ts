@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { WodMeta } from '@/lib/types'
-import { WOD_SECTIONS_SCHEMA } from '@/lib/wod-schema'
+import { WOD_SECTIONS_SCHEMA, normalizeSections } from '@/lib/wod-schema'
 import { NextRequest } from 'next/server'
 
 const STRUCTURE_TOOL: Anthropic.Tool = {
@@ -50,8 +50,8 @@ export async function PATCH(request: NextRequest) {
         messages: [{ role: 'user', content: STRUCTURE_PROMPT(trimmed) }],
       })
       const toolUse = message.content.find(block => block.type === 'tool_use')
-      const input = toolUse?.input as WodMeta | undefined
-      if (input?.sections?.length) wodMeta = input
+      const sections = normalizeSections((toolUse?.input as { sections?: unknown } | undefined)?.sections)
+      if (sections) wodMeta = { sections }
     } catch (aiErr) {
       console.error('[update-wod] structure re-extraction failed:', aiErr)
     }

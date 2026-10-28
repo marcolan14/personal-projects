@@ -1,3 +1,5 @@
+import type { WodSection } from './types'
+
 // JSON schema of WodMeta sections, shared by the tools that extract a WOD's
 // structure from images (extract-wod) and from edited text (update-wod).
 export const WOD_SECTIONS_SCHEMA = {
@@ -34,4 +36,22 @@ export const WOD_SECTIONS_SCHEMA = {
     },
     required: ['type', 'movements'],
   },
+}
+
+// The model occasionally returns the sections array JSON-encoded as a string
+// (or omits nested movements), so coerce tool output into a valid shape.
+export function normalizeSections(value: unknown): WodSection[] | null {
+  let parsed = value
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      return null
+    }
+  }
+  if (!Array.isArray(parsed)) return null
+  const sections = parsed
+    .filter((s): s is WodSection => !!s && typeof s === 'object' && typeof s.type === 'string')
+    .map(s => ({ ...s, movements: Array.isArray(s.movements) ? s.movements : [] }))
+  return sections.length ? sections : null
 }
