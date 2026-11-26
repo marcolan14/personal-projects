@@ -29,8 +29,10 @@ export async function proxy(request: NextRequest) {
 
   const isLoginPage = request.nextUrl.pathname === '/login'
   const isAuthCallback = request.nextUrl.pathname.startsWith('/auth/')
+  // Public pages (e.g. the privacy policy linked from the WHOOP developer app).
+  const isPublicPage = request.nextUrl.pathname === '/privacy'
 
-  if (!user && !isLoginPage && !isAuthCallback) {
+  if (!user && !isLoginPage && !isAuthCallback && !isPublicPage) {
     return NextResponse.redirect(new URL('/login', request.url))
   }
 
