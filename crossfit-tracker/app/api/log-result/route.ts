@@ -1,6 +1,7 @@
-import Anthropic from '@anthropic-ai/sdk'
 import { createSupabaseServerClient } from '@/lib/supabase-server'
-import { buildResultHistoryText } from '@/lib/result-history'
+import { generateResultComment } from '@/lib/result-comment'
+import { getWhoopWorkout } from '@/lib/whoop'
+import { WhoopWorkoutSummary } from '@/lib/whoop-summary'
 import { matchPreset } from '@/lib/profile-presets'
 import { WodMeta } from '@/lib/types'
 import { NextRequest } from 'next/server'
@@ -31,38 +32,9 @@ function extractBenchmark(result: unknown[], wodMeta: WodMeta | null) {
   return null
 }
 
-const COMMENT_TOOL: Anthropic.Tool = {
-  name: 'submit_comment',
-  description: 'Registra un breve commento sul risultato ottenuto rispetto a quello atteso.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      comment: {
-        type: 'string',
-        description: 'Commento breve (2-4 frasi) in italiano su come il risultato effettivo si confronta con quello atteso: se lo ha superato, raggiunto o non raggiunto, e perché o cosa migliorare la prossima volta.',
-      },
-    },
-    required: ['comment'],
-  },
-}
-
-const COMMENT_PROMPT = (wodText: string, expected: string, resultJson: string, historyText: string) => `WOD:
-${wodText}
-
-Risultato atteso (stimato prima di svolgere il WOD, basato sul profilo dell'utente):
-${expected}
-
-Risultato effettivo registrato dall'utente (JSON):
-${resultJson}
-
-Storico dei risultati precedenti dell'utente (più recenti prima), utile per notare tendenze o miglioramenti:
-${historyText}
-
-Confronta il risultato effettivo con quello atteso, ed eventualmente con lo storico, e chiama il tool "submit_comment" con un breve commento.`
-
 export async function POST(request: NextRequest) {
   try {
-    const { workout_id, result, rx, notes, prediction_rating, prediction_feedback } = await request.json()
+    const { workout_id, result, rx, notes, prediction_rating, prediction_feedback, whoop_workout_id } = await request.json()
 
     if (!workout_id || !result) {
       return Response.json({ error: 'Dati mancanti' }, { status: 400 })
@@ -86,29 +58,28 @@ export async function POST(request: NextRequest) {
 
     const wodMeta = (workout?.wod_meta as WodMeta | null) ?? null
 
-    // Only worth commenting when there's an expected result to compare against.
-    let comment: string | null = null
-    if (recommendation?.expected_result && workout?.raw_text) {
+    // The WHOOP session picked in the form. A failure here (e.g. expired link)
+    // must not block saving the result: it can be attached again later.
+    let whoop: WhoopWorkoutSummary | null = null
+    if (typeof whoop_workout_id === 'string' && whoop_workout_id) {
       try {
-        const historyText = await buildResultHistoryText(supabase, user.id, wodMeta)
-        const client = new Anthropic()
-        const message = await client.messages.create({
-          model: 'claude-sonnet-5',
-          max_tokens: 512,
-          tools: [COMMENT_TOOL],
-          tool_choice: { type: 'tool', name: COMMENT_TOOL.name },
-          messages: [{
-            role: 'user',
-            content: COMMENT_PROMPT(workout.raw_text, recommendation.expected_result, JSON.stringify(result), historyText),
-          }],
-        })
-        const toolUse = message.content.find(block => block.type === 'tool_use')
-        const input = toolUse?.input as { comment?: string } | undefined
-        if (input?.comment) comment = input.comment
-      } catch (aiErr) {
-        console.error('[log-result] comment generation failed:', aiErr)
+        whoop = await getWhoopWorkout(user.id, whoop_workout_id)
+      } catch (whoopErr) {
+        console.error('[log-result] WHOOP workout fetch failed:', whoopErr)
       }
     }
+
+    // Only worth commenting when there's an expected result to compare against.
+    const comment = await generateResultComment({
+      supabase,
+      userId: user.id,
+      wodText: workout?.raw_text ?? '',
+      wodMeta,
+      expected: recommendation?.expected_result,
+      result,
+      whoop,
+      excludeWorkoutId: workout_id,
+    })
 
     const { data: inserted, error } = await supabase.from('results').insert({
       user_id: user.id,
@@ -119,6 +90,8 @@ export async function POST(request: NextRequest) {
       comment,
       prediction_rating: PREDICTION_RATINGS.has(prediction_rating) ? prediction_rating : null,
       prediction_feedback: prediction_feedback ?? null,
+      whoop_workout_id: whoop?.id ?? null,
+      whoop_data: whoop,
     }).select('id').single()
 
     if (error) {
@@ -144,7 +117,7 @@ export async function POST(request: NextRequest) {
       else console.error('[log-result] benchmark upsert failed:', benchmarkError)
     }
 
-    return Response.json({ ok: true, comment, benchmark })
+    return Response.json({ ok: true, comment, benchmark, whoop })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Errore interno del server'
     console.error('[log-result]', err)

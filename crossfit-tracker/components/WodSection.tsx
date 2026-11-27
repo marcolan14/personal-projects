@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { WodMeta, FitnessEntry, WodRecommendation as WodRecommendationType } from '@/lib/types'
 import ResultForm from './ResultForm'
 import WodRecommendation from './WodRecommendation'
+import { WhoopAttachPanel, WhoopSummaryLine } from './WhoopWidgets'
+import { WhoopWorkoutSummary } from '@/lib/whoop-summary'
 
 type Workout = {
   id: string
@@ -18,6 +20,8 @@ type Props = {
   profile: FitnessEntry[]
   existingResult: boolean
   existingResultComment: string | null
+  existingResultWhoop: WhoopWorkoutSummary | null
+  whoopConnected: boolean
   initialRecommendation: WodRecommendationType | null
   date: string
 }
@@ -28,7 +32,7 @@ type WorkoutState = {
   wodMeta: WodMeta | null
 }
 
-export default function WodSection({ workout, profile, existingResult, existingResultComment, initialRecommendation, date }: Props) {
+export default function WodSection({ workout, profile, existingResult, existingResultComment, existingResultWhoop, whoopConnected, initialRecommendation, date }: Props) {
   const [wod, setWod] = useState<WorkoutState>({
     id: workout?.id ?? null,
     rawText: workout?.raw_text ?? null,
@@ -41,6 +45,7 @@ export default function WodSection({ workout, profile, existingResult, existingR
   const [saving, setSaving] = useState(false)
   const [resultSaved, setResultSaved] = useState(existingResult)
   const [resultComment, setResultComment] = useState<string | null>(existingResultComment)
+  const [resultWhoop, setResultWhoop] = useState<WhoopWorkoutSummary | null>(existingResultWhoop)
   const [savedBenchmark, setSavedBenchmark] = useState<{ name: string; value: string; unit: string | null } | null>(null)
   const [uploading, setUploading] = useState<'images' | 'text' | null>(null)
   const [progress, setProgress] = useState('')
@@ -94,6 +99,7 @@ export default function WodSection({ workout, profile, existingResult, existingR
     setReplacing(false)
     setResultSaved(false)
     setResultComment(null)
+    setResultWhoop(null)
     setRecommendation(null)
     setManualText('')
   }
@@ -149,10 +155,14 @@ export default function WodSection({ workout, profile, existingResult, existingR
         </div>
         <ResultForm
           workoutId={wod.id}
+          date={date}
           meta={wod.wodMeta}
           profile={profile}
           hasRecommendation={!!recommendation}
-          onSaved={(comment, benchmark) => { setLogging(false); setResultSaved(true); setResultComment(comment); setSavedBenchmark(benchmark) }}
+          whoopConnected={whoopConnected}
+          onSaved={(comment, benchmark, whoop) => {
+            setLogging(false); setResultSaved(true); setResultComment(comment); setSavedBenchmark(benchmark); setResultWhoop(whoop)
+          }}
           onCancel={() => setLogging(false)}
         />
       </div>
@@ -226,6 +236,15 @@ export default function WodSection({ workout, profile, existingResult, existingR
             <p className="text-sm text-green-300">Risultato salvato</p>
             {resultComment && (
               <p className="text-sm text-gray-200 whitespace-pre-wrap leading-relaxed">{resultComment}</p>
+            )}
+            {resultWhoop && <WhoopSummaryLine whoop={resultWhoop} />}
+            {whoopConnected && wod.id && resultWhoop?.score_state !== 'SCORED' && (
+              <WhoopAttachPanel
+                workoutId={wod.id}
+                date={date}
+                current={resultWhoop}
+                onAttached={(comment, whoop) => { setResultWhoop(whoop); if (comment) setResultComment(comment) }}
+              />
             )}
             {savedBenchmark && (
               <p className="text-xs text-green-400">

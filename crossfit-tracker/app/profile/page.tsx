@@ -2,18 +2,28 @@ import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import ProfileForm from '@/components/ProfileForm'
+import WhoopConnectCard from '@/components/WhoopConnectCard'
+import { isWhoopConnected } from '@/lib/whoop'
 
-export default async function ProfilePage() {
+export default async function ProfilePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ whoop?: string }>
+}) {
   const supabase = await createSupabaseServerClient()
   const { data: { user } } = await supabase.auth.getUser()
 
   if (!user) redirect('/login')
 
-  const { data: history } = await supabase
-    .from('fitness_profile')
-    .select('id, name, value, unit, recorded_on')
-    .eq('user_id', user.id)
-    .order('recorded_on', { ascending: false })
+  const [{ data: history }, whoopConnected, { whoop: whoopStatus }] = await Promise.all([
+    supabase
+      .from('fitness_profile')
+      .select('id, name, value, unit, recorded_on')
+      .eq('user_id', user.id)
+      .order('recorded_on', { ascending: false }),
+    isWhoopConnected(user.id),
+    searchParams,
+  ])
 
   return (
     <main className="min-h-screen bg-gray-950 text-white">
@@ -26,6 +36,9 @@ export default async function ProfilePage() {
       </header>
 
       <div className="px-4 py-6 max-w-lg mx-auto">
+        <div className="mb-8">
+          <WhoopConnectCard connected={whoopConnected} status={whoopStatus} />
+        </div>
         <p className="text-sm text-gray-500 mb-6">
           Registra i tuoi massimali e benchmark. Aggiungi un nuovo risultato ogni volta che migliori,
           così puoi seguire i tuoi progressi nel tempo.

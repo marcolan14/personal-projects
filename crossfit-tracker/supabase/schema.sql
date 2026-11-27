@@ -33,6 +33,8 @@ create table results (
   comment text,
   prediction_rating text check (prediction_rating in ('too_easy', 'accurate', 'too_hard')),
   prediction_feedback text,
+  whoop_workout_id text,
+  whoop_data jsonb,
   created_at timestamptz not null default now()
 );
 
@@ -77,3 +79,18 @@ alter table wod_recommendations enable row level security;
 
 create policy "wod_recommendations_own" on wod_recommendations
   for all to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+
+-- whoop_connections: token OAuth WHOOP per utente. RLS attiva senza policy:
+-- accessibile solo lato server con la secret key (SUPABASE_SECRET_KEY).
+create table whoop_connections (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  access_token text not null,
+  refresh_token text not null,
+  expires_at timestamptz not null,
+  scope text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table whoop_connections enable row level security;

@@ -1,5 +1,6 @@
 import { createSupabaseServerClient } from '@/lib/supabase-server'
 import { WodMeta, flattenMovementNames } from '@/lib/types'
+import { WhoopWorkoutSummary, zoneLine } from '@/lib/whoop-summary'
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>
 
@@ -20,12 +21,16 @@ function namesOverlap(a: string[], b: string[]): boolean {
 export async function buildResultHistoryText(
   supabase: SupabaseServerClient,
   userId: string,
-  currentWodMeta?: WodMeta | null
+  currentWodMeta?: WodMeta | null,
+  options: { excludeWorkoutId?: string } = {}
 ): Promise<string> {
-  const { data } = await supabase
+  let query = supabase
     .from('results')
-    .select('result, rx, notes, comment, prediction_rating, prediction_feedback, created_at, workouts(date, raw_text, wod_meta)')
+    .select('result, rx, notes, comment, prediction_rating, prediction_feedback, whoop_data, created_at, workouts(date, raw_text, wod_meta)')
     .eq('user_id', userId)
+  // e.g. when re-commenting a saved result, so it isn't compared with itself
+  if (options.excludeWorkoutId) query = query.neq('workout_id', options.excludeWorkoutId)
+  const { data } = await query
     .order('created_at', { ascending: false })
     .limit(HISTORY_POOL)
 
@@ -61,6 +66,11 @@ export async function buildResultHistoryText(
         `  Risultato: ${r.result} (${r.rx ? 'RX' : 'scalato'})`,
       ]
       if (r.notes) lines.push(`  Note: ${r.notes}`)
+      const whoop = r.whoop_data as WhoopWorkoutSummary | null
+      if (whoop?.score_state === 'SCORED') {
+        const zones = zoneLine(whoop.zone_minutes, 3)
+        lines.push(`  WHOOP: strain ${whoop.strain ?? '?'}, FC media ${whoop.avg_hr ?? '?'} / max ${whoop.max_hr ?? '?'} bpm${zones ? `, ${zones}` : ''}`)
+      }
       if (r.comment) lines.push(`  Valutazione precedente: ${r.comment}`)
       if (r.prediction_rating) {
         const ratingLabel = PREDICTION_RATING_LABELS[r.prediction_rating] ?? r.prediction_rating
